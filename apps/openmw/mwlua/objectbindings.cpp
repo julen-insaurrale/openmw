@@ -528,7 +528,8 @@ namespace MWLua
                     destPtr.getClass().getContainerStore(destPtr); // raises an error if there is no container store
 
                     std::optional<DelayedRemovalFn> delayedRemovalFn = removeFn(ptr, count);
-                    context.mLuaManager->addAction([item = object, count, cont = GObject(destPtr), delayedRemovalFn] {
+                    context.mLuaManager->addAction([item = object, count, cont = GObject(destPtr),
+                                                       delayedRemovalFn = std::move(delayedRemovalFn)] {
                         const MWWorld::Ptr& oldPtr = item.ptr();
                         auto& refData = oldPtr.getCellRef();
                         refData.setCount(count); // temporarily undo removal to run ContainerStore::add
