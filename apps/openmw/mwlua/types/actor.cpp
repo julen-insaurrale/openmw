@@ -3,6 +3,8 @@
 #include <array>
 
 #include <components/detournavigator/agentbounds.hpp>
+#include <components/esm3/loadench.hpp>
+#include <components/esm3/loadspel.hpp>
 #include <components/lua/luastate.hpp>
 #include <components/misc/convert.hpp>
 #include <components/misc/finitevalues.hpp>
@@ -17,6 +19,7 @@
 #include "apps/openmw/mwmechanics/creaturestats.hpp"
 #include "apps/openmw/mwmechanics/drawstate.hpp"
 #include "apps/openmw/mwworld/class.hpp"
+#include "apps/openmw/mwworld/esmstore.hpp"
 #include "apps/openmw/mwworld/inventorystore.hpp"
 #include "apps/openmw/mwworld/worldmodel.hpp"
 
@@ -138,17 +141,18 @@ namespace MWLua
                 tryEquipToSlot(sAnySlot, item);
     }
 
-    static void setSelectedEnchantedItem(const MWWorld::Ptr& actor, const EquipmentItem& item)
+    // Returns false if the item could not be selected
+    static bool setSelectedEnchantedItem(const MWWorld::Ptr& actor, const EquipmentItem& item)
     {
         MWWorld::ContainerStore& contStore = actor.getClass().getContainerStore(actor);
         // We're not passing in a specific slot, so ignore the already equipped return value
         auto [it, _] = findInInventory(contStore, item, sAnySlot, actor.getClass().hasInventoryStore(actor));
         if (it == contStore.end())
-            return;
+            return false;
         if (!actor.getClass().hasInventoryStore(actor))
         {
             contStore.setSelectedEnchantItem(it);
-            return;
+            return true;
         }
 
         MWWorld::InventoryStore& store = actor.getClass().getInventoryStore(actor);
@@ -170,12 +174,43 @@ namespace MWLua
                 MWBase::Environment::get().getWindowManager()->useItem(itemPtr);
                 // make sure that item was successfully equipped
                 if (!store.isEquipped(itemPtr))
-                    return;
+                    return false;
             }
         }
         store.setSelectedEnchantItem(it);
         // to reset WindowManager::mSelectedSpell immediately
         MWBase::Environment::get().getWindowManager()->setSelectedEnchantItem(*it);
+        return true;
+    }
+
+    static sol::object getSelectedEnchantedItem(sol::this_state thisState, const Object& o)
+    {
+        const MWWorld::Ptr& ptr = o.ptr();
+        if (!ptr.getClass().isActor())
+            return sol::nil;
+        MWWorld::ContainerStore& store = ptr.getClass().getContainerStore(ptr);
+        auto it = store.getSelectedEnchantItem();
+        if (it == store.end())
+            return sol::nil;
+        MWBase::Environment::get().getWorldModel()->registerPtr(*it);
+        if (o.isGObject())
+            return sol::make_object(thisState, GObject(*it));
+        else
+            return sol::make_object(thisState, LObject(*it));
+    }
+
+    static void checkCastableItem(const MWWorld::Ptr& item)
+    {
+        const ESM::RefId enchantmentId = item.getClass().getEnchantment(item);
+        if (!enchantmentId.empty())
+        {
+            const ESM::Enchantment* enchantment
+                = MWBase::Environment::get().getESMStore()->get<ESM::Enchantment>().find(enchantmentId);
+            if (enchantment->mData.mType == ESM::Enchantment::CastOnce
+                || enchantment->mData.mType == ESM::Enchantment::WhenUsed)
+                return;
+        }
+        throw std::runtime_error("Item has no castable enchantment: " + item.toString());
     }
 
     void addActorBindings(sol::table actor, const Context& context)
@@ -254,20 +289,7 @@ namespace MWLua
             stats.setDrawState(newDrawState);
         };
 
-        actor["getSelectedEnchantedItem"] = [](sol::this_state thisState, const Object& o) -> sol::object {
-            const MWWorld::Ptr& ptr = o.ptr();
-            if (!ptr.getClass().isActor())
-                return sol::nil;
-            MWWorld::ContainerStore& store = ptr.getClass().getContainerStore(ptr);
-            auto it = store.getSelectedEnchantItem();
-            if (it == store.end())
-                return sol::nil;
-            MWBase::Environment::get().getWorldModel()->registerPtr(*it);
-            if (o.isGObject())
-                return sol::make_object(thisState, GObject(*it));
-            else
-                return sol::make_object(thisState, LObject(*it));
-        };
+        actor["getSelectedEnchantedItem"] = &getSelectedEnchantedItem;
         actor["setSelectedEnchantedItem"] = [context](const SelfObject& obj, const sol::object& item) {
             const MWWorld::Ptr& ptr = obj.ptr();
             if (!ptr.getClass().isActor())
@@ -285,6 +307,41 @@ namespace MWLua
             context.mLuaManager->addAction(
                 [obj = Object(ptr), ei = std::move(ei)] { setSelectedEnchantedItem(obj.ptr(), ei); },
                 "setSelectedEnchantedItemAction");
+        };
+
+        actor["getSelectedCastable"] = [](sol::this_state thisState, const Object& o) -> sol::object {
+            // If both are set, the spell is the one that will be cast
+            if (const auto spell = getSelectedSpell(o))
+                return sol::make_object(thisState, *spell);
+            return getSelectedEnchantedItem(thisState, o);
+        };
+        actor["setSelectedCastable"] = [context](const SelfObject& obj, const sol::object& castable) {
+            const MWWorld::Ptr& ptr = obj.ptr();
+            if (!ptr.getClass().isActor())
+                throw std::runtime_error("Actor expected");
+
+            if (castable == sol::nil || castable.is<ESM::Spell>())
+            {
+                setSelectedSpell(context, obj, castable);
+                return;
+            }
+            // Strings are not accepted because a record id can belong to either a spell or an item
+            if (!castable.is<Object>())
+                throw std::runtime_error("Spell record, enchanted item or nil expected");
+
+            const Object item = LuaUtil::cast<Object>(castable);
+            checkCastableItem(item.ptr());
+            context.mLuaManager->addAction(
+                [obj = Object(ptr), itemId = item.id()] {
+                    const MWWorld::Ptr& actorPtr = obj.ptr();
+                    if (!setSelectedEnchantedItem(actorPtr, itemId))
+                        return;
+                    // A selected spell takes precedence over an item. For the player it is kept in WindowManager and
+                    // already reset.
+                    if (actorPtr != MWBase::Environment::get().getWorld()->getPlayerPtr())
+                        actorPtr.getClass().getCreatureStats(actorPtr).getSpells().setSelectedSpell(ESM::RefId());
+                },
+                "setSelectedCastableAction");
         };
 
         actor["canMove"] = [](const Object& o) {

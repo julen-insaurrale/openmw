@@ -27,6 +27,7 @@
     Feature #3869: OpenMW-CS: Scene as drop target for textures
     Feature #4439: Editor: Pick Terrain Texture
     Feature #7991: 24 hour clock
+    Feature #9293: Lua: Combine selecting a spell and an enchanted item into get/setSelectedCastable
     Feature #9482: Only list .omwsave files in the saves list
     Task #4440: Editor: Merge & Unify right-click lists on toolbar buttons
     Task #9505: Extend the lifetime of the pre-VFS loadscreen to cover maximum pre-UI initialization

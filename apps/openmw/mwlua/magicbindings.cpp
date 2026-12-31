@@ -508,6 +508,71 @@ namespace MWLua
         }
     }
 
+    sol::optional<const ESM::Spell*> getSelectedSpell(const Object& o)
+    {
+        const MWWorld::Ptr& ptr = o.ptr();
+        const MWWorld::Class& cls = ptr.getClass();
+        if (!cls.isActor())
+            throw std::runtime_error("Actor expected");
+        ESM::RefId spellId;
+        if (ptr == MWBase::Environment::get().getWorld()->getPlayerPtr())
+            spellId = MWBase::Environment::get().getWindowManager()->getSelectedSpell();
+        else
+            spellId = cls.getCreatureStats(ptr).getSpells().getSelectedSpell();
+        if (spellId.empty())
+            return sol::nullopt;
+        else
+            return MWBase::Environment::get().getESMStore()->get<ESM::Spell>().find(spellId);
+    }
+
+    void setSelectedSpell(const Context& context, const SelfObject& o, const sol::object& spellOrId)
+    {
+        const MWWorld::Ptr& ptr = o.ptr();
+        const MWWorld::Class& cls = ptr.getClass();
+        if (!cls.isActor())
+            throw std::runtime_error("Actor expected");
+        ESM::RefId spellId;
+        if (spellOrId != sol::nil)
+        {
+            spellId = toSpellId(spellOrId);
+            const ESM::Spell* spell = MWBase::Environment::get().getESMStore()->get<ESM::Spell>().find(spellId);
+            if (spell->mData.mType != ESM::Spell::ST_Spell && spell->mData.mType != ESM::Spell::ST_Power)
+                throw std::runtime_error("Ability or disease can not be casted: " + spellId.toDebugString());
+        }
+        context.mLuaManager->addAction([obj = Object(ptr), spellId]() {
+            const MWWorld::Ptr& objPtr = obj.ptr();
+            auto& stats = objPtr.getClass().getCreatureStats(objPtr);
+
+            // We need to deselect any enchant items before we can select a spell otherwise the item will be
+            // reselected
+            const auto resetEnchantItem = [&]() {
+                MWWorld::ContainerStore& inventory = objPtr.getClass().getContainerStore(objPtr);
+                inventory.setSelectedEnchantItem(inventory.end());
+            };
+
+            if (spellId.empty())
+            {
+                resetEnchantItem();
+                if (objPtr == MWBase::Environment::get().getWorld()->getPlayerPtr())
+                    MWBase::Environment::get().getWindowManager()->unsetSelectedSpell();
+                else
+                    stats.getSpells().setSelectedSpell(ESM::RefId());
+                return;
+            }
+            if (!stats.getSpells().hasSpell(spellId))
+                throw std::runtime_error("Actor doesn't know spell " + spellId.toDebugString());
+
+            resetEnchantItem();
+            if (objPtr == MWBase::Environment::get().getWorld()->getPlayerPtr())
+            {
+                int chance = static_cast<int>(MWMechanics::getSpellSuccessChance(spellId, objPtr));
+                MWBase::Environment::get().getWindowManager()->setSelectedSpell(spellId, chance);
+            }
+            else
+                stats.getSpells().setSelectedSpell(spellId);
+        });
+    }
+
     void addActorMagicBindings(sol::table& actor, const Context& context)
     {
         sol::state_view state = context.sol();
@@ -532,67 +597,9 @@ namespace MWLua
             return "ActorActiveEffects[" + effects.mActor.object().toString() + "]";
         };
 
-        actor["getSelectedSpell"] = [spellStore](const Object& o) -> sol::optional<const ESM::Spell*> {
-            const MWWorld::Ptr& ptr = o.ptr();
-            const MWWorld::Class& cls = ptr.getClass();
-            if (!cls.isActor())
-                throw std::runtime_error("Actor expected");
-            ESM::RefId spellId;
-            if (ptr == MWBase::Environment::get().getWorld()->getPlayerPtr())
-                spellId = MWBase::Environment::get().getWindowManager()->getSelectedSpell();
-            else
-                spellId = cls.getCreatureStats(ptr).getSpells().getSelectedSpell();
-            if (spellId.empty())
-                return sol::nullopt;
-            else
-                return spellStore->find(spellId);
-        };
-        actor["setSelectedSpell"] = [context, spellStore](const SelfObject& o, const sol::object& spellOrId) {
-            const MWWorld::Ptr& ptr = o.ptr();
-            const MWWorld::Class& cls = ptr.getClass();
-            if (!cls.isActor())
-                throw std::runtime_error("Actor expected");
-            ESM::RefId spellId;
-            if (spellOrId != sol::nil)
-            {
-                spellId = toSpellId(spellOrId);
-                const ESM::Spell* spell = spellStore->find(spellId);
-                if (spell->mData.mType != ESM::Spell::ST_Spell && spell->mData.mType != ESM::Spell::ST_Power)
-                    throw std::runtime_error("Ability or disease can not be casted: " + spellId.toDebugString());
-            }
-            context.mLuaManager->addAction([obj = Object(ptr), spellId]() {
-                const MWWorld::Ptr& objPtr = obj.ptr();
-                auto& stats = objPtr.getClass().getCreatureStats(objPtr);
-
-                // We need to deselect any enchant items before we can select a spell otherwise the item will be
-                // reselected
-                const auto resetEnchantItem = [&]() {
-                    MWWorld::ContainerStore& inventory = objPtr.getClass().getContainerStore(objPtr);
-                    inventory.setSelectedEnchantItem(inventory.end());
-                };
-
-                if (spellId.empty())
-                {
-                    resetEnchantItem();
-                    if (objPtr == MWBase::Environment::get().getWorld()->getPlayerPtr())
-                        MWBase::Environment::get().getWindowManager()->unsetSelectedSpell();
-                    else
-                        stats.getSpells().setSelectedSpell(ESM::RefId());
-                    return;
-                }
-                if (!stats.getSpells().hasSpell(spellId))
-                    throw std::runtime_error("Actor doesn't know spell " + spellId.toDebugString());
-
-                resetEnchantItem();
-                if (objPtr == MWBase::Environment::get().getWorld()->getPlayerPtr())
-                {
-                    int chance = static_cast<int>(MWMechanics::getSpellSuccessChance(spellId, objPtr));
-                    MWBase::Environment::get().getWindowManager()->setSelectedSpell(spellId, chance);
-                }
-                else
-                    stats.getSpells().setSelectedSpell(spellId);
-            });
-        };
+        actor["getSelectedSpell"] = &getSelectedSpell;
+        actor["setSelectedSpell"]
+            = [context](const SelfObject& o, const sol::object& spellOrId) { setSelectedSpell(context, o, spellOrId); };
 
         actor["clearSelectedCastable"] = [context](const SelfObject& o) {
             if (!o.ptr().getClass().isActor())

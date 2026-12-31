@@ -359,6 +359,52 @@ testing.registerGlobalTest('camera.getFocusRay should report the object under th
     end
 end)
 
+local function giveCastables(actor)
+    local magic = core.magic
+    local function createSpell(name, spellType)
+        return world.createRecord(magic.spells.createRecordDraft({ name = name, type = spellType, cost = 1 })).id
+    end
+    local function createItem(itemType, enchantmentType, fields)
+        local draft = magic.enchantments.createRecordDraft({ type = enchantmentType, cost = 1, charge = 10 })
+        fields.enchant = world.createRecord(draft).id
+        fields.model = 'meshes/marker_door.dae'
+        local id = world.createRecord(itemType.createRecordDraft(fields)).id
+        world.createObject(id):moveInto(actor)
+        return id
+    end
+    world.createObject('basic_dagger1h'):moveInto(actor)
+    local ringType = types.Clothing.TYPE.Ring
+    local castables = {
+        isPlayer = actor == world.players[1],
+        spellId = createSpell('Castable spell', magic.SPELL_TYPE.Spell),
+        abilityId = createSpell('Ability', magic.SPELL_TYPE.Ability),
+        scrollId = createItem(types.Book, magic.ENCHANTMENT_TYPE.CastOnce, { name = 'Scroll', isScroll = true }),
+        ringId = createItem(types.Clothing, magic.ENCHANTMENT_TYPE.CastOnUse, { name = 'Ring', type = ringType }),
+        constantRingId = createItem(types.Clothing, magic.ENCHANTMENT_TYPE.ConstantEffect,
+            { name = 'Constant ring', type = ringType }),
+    }
+    coroutine.yield()
+    return castables
+end
+
+testing.registerGlobalTest('selected castable of the player', function()
+    local player = initPlayer()
+    testing.runLocalTest(player, 'selected castable', giveCastables(player))
+end)
+
+testing.registerGlobalTest('selected castable of an NPC', function()
+    local player = initPlayer()
+    local npc = world.createObject(types.NPC.record(player).id)
+    npc:addScript('castable.lua')
+    npc:teleport(player.cell, player.position + util.vector3(0, 300, 0))
+    coroutine.yield()
+    local ok, err = pcall(function() testing.runLocalTest(npc, 'selected castable', giveCastables(npc)) end)
+    npc:remove()
+    if not ok then
+        error(err, 0)
+    end
+end)
+
 testing.registerGlobalTestStep('dynamic record held by menu - create spell', function()
     local draft = core.magic.spells.createRecordDraft({ name = 'Spell held by a menu script', cost = 1 })
     local spell = world.createRecord(draft)
