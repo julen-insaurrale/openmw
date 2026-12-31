@@ -220,16 +220,41 @@
 -- Actor.setEquipment(self, {}) -- unequip all
 
 ---
--- Get currently selected spell
+-- (DEPRECATED, use `getSelectedCastable`) Get currently selected spell
 -- @function [parent=#Actor] getSelectedSpell
 -- @param openmw.core#GameObject actor
 -- @return openmw.core#Spell, nil
 
 ---
--- Set selected spell
+-- (DEPRECATED, use `setSelectedCastable`) Set selected spell
 -- @function [parent=#Actor] setSelectedSpell
 -- @param openmw.core#GameObject actor
 -- @param openmw.core#Spell spell Spell (can be nil)
+
+---
+-- Get the actor's currently selected castable: a spell or an enchanted item.
+-- @function [parent=#Actor] getSelectedCastable
+-- @param openmw.core#GameObject actor
+-- @return openmw.core#Spell, openmw.core#GameObject, nil the selected spell record, the selected enchanted item, or nil if nothing is selected
+-- @usage local castable = Actor.getSelectedCastable(self)
+-- if castable == nil then
+--     print('Nothing is selected')
+-- elseif core.magic.spells.records[castable.id] then
+--     print('Spell: ' .. castable.name)
+-- else
+--     print('Enchanted item: ' .. castable.recordId)
+-- end
+
+---
+-- Set the actor's selected castable, replacing the previously selected spell or enchanted item.
+-- An enchanted item is equipped if applicable. Can be used only in local scripts and only on self.
+-- Raises an error if the spell is an ability or a disease, or if the item's enchantment can't be cast.
+-- Ids are not accepted, because the same id can belong to both a spell and an item.
+-- @function [parent=#Actor] setSelectedCastable
+-- @param openmw.core#GameObject actor
+-- @param #any castable A @{openmw.core#Spell} record, an enchanted item (@{openmw.core#GameObject}) from the actor's inventory, or nil to clear the selection
+-- @usage Actor.setSelectedCastable(self, core.magic.spells.records['fireball'])
+-- @usage Actor.setSelectedCastable(self, Actor.inventory(self):find('my_enchanted_ring'))
 
 ---
 -- Clears the actor's selected castable (spell or enchanted item)
@@ -237,13 +262,13 @@
 -- @param openmw.core#GameObject actor
 
 ---
--- Get currently selected enchanted item
+-- (DEPRECATED, use `getSelectedCastable`) Get currently selected enchanted item
 -- @function [parent=#Actor] getSelectedEnchantedItem
 -- @param openmw.core#GameObject actor
 -- @return openmw.core#GameObject, nil enchanted item or nil
 
 ---
--- Set currently selected enchanted item, equipping it if applicable
+-- (DEPRECATED, use `setSelectedCastable`) Set currently selected enchanted item, equipping it if applicable
 -- @function [parent=#Actor] setSelectedEnchantedItem
 -- @param openmw.core#GameObject actor
 -- @param openmw.core#GameObject item enchanted item

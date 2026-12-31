@@ -10,6 +10,8 @@ local matchers = require('matchers')
 local ui = require('openmw.ui')
 local I = require('openmw.interfaces')
 
+require('castable') -- registers the 'selected castable' step
+
 testing.registerLocalTest('PLAYER layouts use MENU cursors', function()
     local previousMode = ui.getCursorMode()
     local previousPosition = ui.getCursorPosition()
